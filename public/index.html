@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>ESP32 Heartbeat Monitor</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    :root {
+      --bg-primary: #0a0e1a;
+      --bg-secondary: #111827;
+      --bg-card: #1a2234;
+      --accent-primary: #00d9ff;
+      --accent-danger: #ff3366;
+      --accent-success: #00ff88;
+      --accent-warning: #ffd60a;
+      --text-primary: #e8edf4;
+      --text-secondary: #8b95a8;
+      --text-muted: #525c70;
+      --grid-color: rgba(139, 149, 168, 0.08);
+      --pulse-glow: rgba(0, 217, 255, 0.4);
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Manrope', -apple-system, system-ui, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      min-height: 100vh;
+      padding: 0;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    /* Animated grid background */
+    body::before {
+      content: '';
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-image: 
+        linear-gradient(var(--grid-color) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-color) 1px, transparent 1px);
+      background-size: 40px 40px;
+      z-index: 0;
+      opacity: 0.5;
+      animation: gridPulse 8s ease-in-out infinite;
+    }
+
+    @keyframes gridPulse {
+      0%, 100% { opacity: 0.3; }
+      50% { opacity: 0.5; }
+    }
+
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 40px 20px;
+    }
+
+    /* Header */
+    header {
+      margin-bottom: 40px;
+      animation: slideDown 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    @keyframes slideDown {
+      from {
+        opacity: 0;
+        transform: translateY(-20px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    h1 {
+      font-size: 2.5rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+      background: linear-gradient(135deg, var(--text-primary), var(--accent-primary));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .subtitle {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    /* Dashboard Grid */
+    .dashboard {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 20px;
+      animation: fadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both;
+    }
+
+    @keyframes fadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(20px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Cards */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid rgba(139, 149, 168, 0.1);
+      border-radius: 16px;
+      padding: 24px;
+      position: relative;
+      overflow: hidden;
+      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent-primary), transparent);
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    .card:hover::before {
+      opacity: 1;
+    }
+
+    .card:hover {
+      border-color: rgba(0, 217, 255, 0.2);
+      transform: translateY(-2px);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+    }
+
+    /* BPM Display Card */
+    .bpm-card {
+      grid-column: span 4;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 40px 24px;
+      animation: fadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) 0.3s both;
+      gap: 0;
+    }
+
+    .bpm-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-bottom: 20px;
+    }
+
+    .bpm-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 4.5rem;
+      font-weight: 700;
+      line-height: 1;
+      margin: 0;
+      position: relative;
+      display: block;
+    }
+
+    .bpm-value::after {
+      content: 'BPM';
+      position: absolute;
+      bottom: -6px;
+      right: -42px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .status-wrapper {
+      margin-top: 24px;
+      display: flex;
+      justify-content: center;
+      width: 100%;
+    }
+
+    .bpm-value.pulse {
+      animation: bpmPulse 1s ease-in-out;
+    }
+
+    @keyframes bpmPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.05); }
+    }
+
+    /* Status Badge */
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 20px;
+      border-radius: 100px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      transition: all 0.3s;
+      margin-top: 8px;
+    }
+
+    .status-badge::before {
+      content: '';
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .status-normal {
+      background: rgba(0, 255, 136, 0.15);
+      color: var(--accent-success);
+      border: 1px solid rgba(0, 255, 136, 0.3);
+    }
+
+    .status-emergency {
+      background: rgba(255, 51, 102, 0.15);
+      color: var(--accent-danger);
+      border: 1px solid rgba(255, 51, 102, 0.3);
+      animation: emergencyPulse 1.5s ease-in-out infinite;
+    }
+
+    .status-waiting {
+      background: rgba(139, 149, 168, 0.15);
+      color: var(--text-secondary);
+      border: 1px solid rgba(139, 149, 168, 0.3);
+    }
+
+    @keyframes emergencyPulse {
+      0%, 100% { 
+        box-shadow: 0 0 0 0 rgba(255, 51, 102, 0.4);
+      }
+      50% { 
+        box-shadow: 0 0 0 8px rgba(255, 51, 102, 0);
+      }
+    }
+
+    .status-normal::before {
+      animation: statusPulse 2s ease-in-out infinite;
+    }
+
+    @keyframes statusPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+
+    /* Chart Card */
+    .chart-card {
+      grid-column: span 8;
+      padding: 28px;
+      animation: fadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) 0.4s both;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+
+    .card-title {
+      font-size: 1.125rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .card-meta {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      letter-spacing: 0.05em;
+      line-height: 1.5;
+      padding: 4px 8px;
+      background: rgba(139, 149, 168, 0.05);
+      border-radius: 6px;
+    }
+
+    .chart-wrapper {
+      background: var(--bg-secondary);
+      border: 1px solid rgba(139, 149, 168, 0.08);
+      border-radius: 12px;
+      padding: 20px;
+      position: relative;
+    }
+
+    canvas {
+      max-height: 300px !important;
+    }
+
+    /* Stats Cards */
+    .stats-grid {
+      grid-column: span 12;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      animation: fadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) 0.5s both;
+    }
+
+    .stat-card {
+      background: var(--bg-card);
+      border: 1px solid rgba(139, 149, 168, 0.1);
+      border-radius: 12px;
+      padding: 20px;
+      transition: all 0.3s;
+    }
+
+    .stat-card:hover {
+      border-color: rgba(0, 217, 255, 0.2);
+      transform: translateY(-2px);
+    }
+
+    .stat-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    .stat-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.75rem;
+      font-weight: 700;
+      color: var(--accent-primary);
+    }
+
+    .stat-unit {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      margin-left: 4px;
+    }
+
+    /* Loading State */
+    .loading {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      border: 2px solid var(--text-muted);
+      border-top-color: var(--accent-primary);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Responsive */
+    @media (max-width: 968px) {
+      .bpm-card,
+      .chart-card {
+        grid-column: span 12;
+      }
+
+      h1 {
+        font-size: 2rem;
+      }
+
+      .bpm-value {
+        font-size: 4rem;
+      }
+
+      .bpm-value::after {
+        font-size: 0.85rem;
+        right: -38px;
+        bottom: -5px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .container {
+        padding: 24px 16px;
+      }
+
+      h1 {
+        font-size: 1.75rem;
+      }
+
+      .bpm-value {
+        font-size: 3.5rem;
+      }
+
+      .bpm-value::after {
+        font-size: 0.8rem;
+        right: -35px;
+        bottom: -4px;
+      }
+
+      .stat-card {
+        padding: 16px;
+      }
+
+      .bpm-card {
+        padding: 32px 20px;
+      }
+    }
+
+    /* Heartbeat animation for normal status */
+    @keyframes heartbeat {
+      0%, 100% { 
+        transform: scale(1);
+      }
+      10% { 
+        transform: scale(1.1);
+      }
+      20% { 
+        transform: scale(1);
+      }
+      30% { 
+        transform: scale(1.1);
+      }
+      40% { 
+        transform: scale(1);
+      }
+    }
+
+    .bpm-value.normal-heartbeat {
+      animation: heartbeat 2s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <header>
+      <h1>💓 Cardiac Monitor</h1>
+      <div class="subtitle">ESP32 Real-Time Telemetry</div>
+    </header>
+
+    <div class="dashboard">
+      <!-- BPM Display -->
+      <div class="card bpm-card">
+        <div class="bpm-label">Heart Rate</div>
+        <div id="bpm" class="bpm-value" style="color: var(--accent-primary);">--</div>
+        <div class="status-wrapper">
+          <span id="status" class="status-badge status-waiting">
+            Initializing
+          </span>
+        </div>
+      </div>
+
+      <!-- Chart -->
+      <div class="card chart-card">
+        <div class="card-header">
+          <div class="card-title">Live Waveform</div>
+          <div class="card-meta" id="update-time">UPDATING...</div>
+        </div>
+        <div class="chart-wrapper">
+          <canvas id="chart"></canvas>
+        </div>
+      </div>
+
+      <!-- Statistics -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Average BPM</div>
+          <div class="stat-value" id="avg-bpm">--</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Min BPM</div>
+          <div class="stat-value" id="min-bpm" style="color: var(--accent-success);">--</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Max BPM</div>
+          <div class="stat-value" id="max-bpm" style="color: var(--accent-danger);">--</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Total Readings</div>
+          <div class="stat-value" id="total-readings">--</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const FIREBASE_URL = "https://heartbeat-monitor-53668-default-rtdb.firebaseio.com/device01.json";
+
+let labels = [];
+let bpmData = [];
+let lastBpm = null;
+let retryCount = 0;
+let maxRetries = 5;
+
+const ctx = document.getElementById('chart').getContext('2d');
+const chart = new Chart(ctx, {
+  type: 'line',
+  data: {
+    labels: labels,
+    datasets: [{
+      label: 'Heart Rate',
+      data: bpmData,
+      tension: 0.4,
+      borderWidth: 2.5,
+      borderColor: 'rgba(0, 217, 255, 1)',
+      backgroundColor: 'rgba(0, 217, 255, 0.05)',
+      pointRadius: 0,
+      pointHoverRadius: 6,
+      pointHoverBackgroundColor: 'rgba(0, 217, 255, 1)',
+      pointHoverBorderColor: '#fff',
+      pointHoverBorderWidth: 2,
+      fill: true
+    }]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: true,
+    interaction: {
+      intersect: false,
+      mode: 'index'
+    },
+    plugins: {
+      legend: {
+        display: false
+      },
+      tooltip: {
+        backgroundColor: 'rgba(26, 34, 52, 0.95)',
+        titleColor: '#8b95a8',
+        bodyColor: '#00d9ff',
+        borderColor: 'rgba(0, 217, 255, 0.2)',
+        borderWidth: 1,
+        padding: 12,
+        displayColors: false,
+        titleFont: {
+          family: 'JetBrains Mono',
+          size: 10,
+          weight: '400'
+        },
+        bodyFont: {
+          family: 'JetBrains Mono',
+          size: 14,
+          weight: '700'
+        },
+        callbacks: {
+          label: function(context) {
+            return context.parsed.y + ' BPM';
+          }
+        }
+      }
+    },
+    scales: {
+      x: {
+        grid: {
+          color: 'rgba(139, 149, 168, 0.08)',
+          drawBorder: false
+        },
+        ticks: {
+          color: '#525c70',
+          font: {
+            family: 'JetBrains Mono',
+            size: 10
+          },
+          maxRotation: 0,
+          autoSkipPadding: 20
+        }
+      },
+      y: {
+        beginAtZero: false,
+        min: 40,
+        max: 180,
+        grid: {
+          color: 'rgba(139, 149, 168, 0.08)',
+          drawBorder: false
+        },
+        ticks: {
+          color: '#525c70',
+          font: {
+            family: 'JetBrains Mono',
+            size: 11
+          },
+          callback: function(value) {
+            return value + ' BPM';
+          }
+        }
+      }
+    }
+  }
+});
+
+function calculateStats(data) {
+  if (data.length === 0) return { avg: 0, min: 0, max: 0, total: 0 };
+  
+  const values = data.map(d => d.bpm);
+  const sum = values.reduce((a, b) => a + b, 0);
+  
+  return {
+    avg: Math.round(sum / values.length),
+    min: Math.min(...values),
+    max: Math.max(...values),
+    total: data.length
+  };
+}
+
+function updateUI(entries) {
+  // Clear and populate arrays
+  labels.length = 0;
+  bpmData.length = 0;
+
+  entries.forEach(d => {
+    const t = new Date(d.timestamp * 1000);
+    labels.push(t.toLocaleTimeString());
+    bpmData.push(d.bpm);
+  });
+
+  chart.update('none');
+
+  // Update current BPM
+  const latest = entries[entries.length - 1];
+  const bpmElement = document.getElementById("bpm");
+  const statusElement = document.getElementById("status");
+  
+  // Add pulse animation on value change
+  if (lastBpm !== null && lastBpm !== latest.bpm) {
+    bpmElement.classList.remove('pulse', 'normal-heartbeat');
+    void bpmElement.offsetWidth;
+    bpmElement.classList.add('pulse');
+  }
+  
+  bpmElement.innerText = latest.bpm;
+  lastBpm = latest.bpm;
+
+  // Update status based on emergency field
+  if (latest.emergency === true || latest.emergency === "true" || latest.emergency === 1) {
+    statusElement.innerText = "Emergency";
+    statusElement.className = "status-badge status-emergency";
+    bpmElement.style.color = "var(--accent-danger)";
+    bpmElement.classList.remove('normal-heartbeat');
+  } else {
+    statusElement.innerText = "Normal";
+    statusElement.className = "status-badge status-normal";
+    bpmElement.style.color = "var(--accent-primary)";
+    if (!bpmElement.classList.contains('pulse')) {
+      bpmElement.classList.add('normal-heartbeat');
+    }
+  }
+
+  // Calculate and update statistics
+  const stats = calculateStats(entries);
+  document.getElementById("avg-bpm").innerText = stats.avg;
+  document.getElementById("min-bpm").innerText = stats.min;
+  document.getElementById("max-bpm").innerText = stats.max;
+  document.getElementById("total-readings").innerText = stats.total;
+
+  // Update timestamp
+  const now = new Date();
+  document.getElementById("update-time").innerText = "LAST UPDATE: " + now.toLocaleTimeString();
+  
+  // Reset retry count on success
+  retryCount = 0;
+}
+
+function showError(message, isRetrying = false) {
+  const updateTime = document.getElementById("update-time");
+  const statusElement = document.getElementById("status");
+  
+  if (isRetrying) {
+    updateTime.innerText = `${message} (Retry ${retryCount}/${maxRetries})`;
+    statusElement.innerText = "Connecting...";
+    statusElement.className = "status-badge status-waiting";
+  } else {
+    updateTime.innerText = message;
+    statusElement.innerText = "Error";
+    statusElement.className = "status-badge status-emergency";
+  }
+}
+
+async function loadData() {
+  try {
+    console.log("Fetching from Firebase:", FIREBASE_URL);
+    
+    const res = await fetch(FIREBASE_URL, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json',
+      },
+      mode: 'cors',
+      cache: 'no-cache',
+      credentials: 'omit'
+    });
+
+    console.log("Response status:", res.status);
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+
+    const data = await res.json();
+    console.log("Data received:", data);
+
+    if (!data) {
+      showError("NO DATA - Waiting for ESP32 readings...");
+      return;
+    }
+
+    // Extract all entries from the data structure
+    let entries = [];
+    
+    if (typeof data === 'object' && data !== null) {
+      entries = Object.values(data);
+    } else {
+      throw new Error("Unexpected data format");
+    }
+
+    // Filter out any invalid entries and sort by timestamp
+    entries = entries
+      .filter(entry => entry && entry.bpm && entry.timestamp)
+      .sort((a, b) => a.timestamp - b.timestamp);
+
+    if (entries.length === 0) {
+      showError("NO VALID DATA - Check ESP32 connection");
+      return;
+    }
+
+    console.log(`Loaded ${entries.length} readings`);
+    updateUI(entries);
+
+  } catch (e) {
+    retryCount++;
+    console.error("Load error:", e);
+    console.error("Error details:", {
+      name: e.name,
+      message: e.message,
+      stack: e.stack
+    });
+    
+    if (retryCount <= maxRetries) {
+      showError(`CONNECTION ERROR: ${e.message}`, true);
+    } else {
+      showError(`FAILED: ${e.message}. Check Firebase rules and CORS settings.`);
+    }
+  }
+}
+
+// Show initial loading state
+document.getElementById("status").innerText = "Connecting...";
+document.getElementById("status").className = "status-badge status-waiting";
+document.getElementById("update-time").innerText = "CONNECTING TO FIREBASE...";
+
+// Initial load
+loadData();
+
+// Refresh every 3 seconds
+setInterval(loadData, 3000);
+
+// Add a manual refresh button functionality (can be triggered from console)
+window.manualRefresh = function() {
+  retryCount = 0;
+  loadData();
+};
+
+console.log("%c💓 Heartbeat Monitor Loaded", "color: #00d9ff; font-size: 16px; font-weight: bold;");
+console.log("Firebase URL:", FIREBASE_URL);
+console.log("Run 'manualRefresh()' to force a data refresh");
+console.log("\nIf you see CORS errors:");
+console.log("1. Check Firebase Database Rules (must allow .read: true)");
+console.log("2. Make sure you're accessing via HTTP/HTTPS (not file://)");
+console.log("3. Check browser console for detailed error messages");
+</script>
+
+</body>
+</html>
